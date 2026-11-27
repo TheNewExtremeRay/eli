@@ -3,14 +3,5 @@ main = "worker.js"
 compatibility_date = "2026-01-01"
 workers_dev = true
 
-# Static files live in public/ ONLY. NOT ./ — ./ includes worker.js itself
-# and makes Wrangler say "worker.js not found" even when it exists.
 [assets]
 directory = "./public"
-binding = "ASSETS"
-
-[vars]
-GITHUB_OWNER = "TheNewExtremeRay"
-GITHUB_REPO = "eli"
-GITHUB_BRANCH = "main"
-# GITHUB_TOKEN is a Secret: add after deploy when Variables unlocks
