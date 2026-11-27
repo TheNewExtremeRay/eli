@@ -1,22 +1,16 @@
-# This file is what makes it a Worker WITH CODE, not static-only.
-# Without it, Cloudflare thinks project has no code -> "Worker that only has static assets"
-# -> ignores worker.js, blocks Variables/Secrets, /api/* = empty.
-# With it, Variables unlock after next deploy.
-
 name = "eli"
 main = "worker.js"
 compatibility_date = "2026-01-01"
 workers_dev = true
 
-# Serve index.html + libs/ as static, like your other sites
+# Static files live in public/ ONLY. NOT ./ — ./ includes worker.js itself
+# and makes Wrangler say "worker.js not found" even when it exists.
 [assets]
-directory = "./"
+directory = "./public"
 binding = "ASSETS"
 
 [vars]
 GITHUB_OWNER = "TheNewExtremeRay"
 GITHUB_REPO = "eli"
 GITHUB_BRANCH = "main"
-# GITHUB_TOKEN is a Secret, add it after next deploy when Variables unlocks:
-# Dashboard > Workers > eli > Settings > Variables > Add Secret
-# OR: npx wrangler secret put GITHUB_TOKEN
+# GITHUB_TOKEN is a Secret: add after deploy when Variables unlocks
