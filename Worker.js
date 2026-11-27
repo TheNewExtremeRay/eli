@@ -27,14 +27,14 @@ async function listLibs(env, request){
   const res=await fetch(`https://api.github.com/repos/${owner}/${repo}/contents/libs?ref=${branch}`,{headers:h});
   if(res.status===404) return json({ok:true,count:0,libraries:[]});
   if(!res.ok) return json({ok:false,error:'GitHub list failed',libraries:[]},500);
-  const entries=await res.json();
+  const txt=await res.text(); if(!txt) return json({ok:true,count:0,libraries:[]}); let entries; try{ entries=JSON.parse(txt); }catch{ return json({ok:false,error:'GitHub returned non-JSON',libraries:[]},500); } if(!Array.isArray(entries)) return json({ok:true,count:0,libraries:[]});
   const out=[];
   for(const e of entries){
     if(!e.name.endsWith('.el')) continue;
     const base=e.name.replace(/\.el$/,'');
     const mj=entries.find(x=>x.name===base+'.json');
     let meta=null;
-    if(mj?.download_url){ try{ const mr=await fetch(mj.download_url); if(mr.ok) meta=await mr.json(); }catch{} }
+    if(mj?.download_url){ try{ const mr=await fetch(mj.download_url); if(mr.ok){ const mt=await mr.text(); if(mt) try{meta=JSON.parse(mt);}catch{} } }catch{} }
     out.push(meta?{...meta,file:e.name,size:meta.size??e.size}:{name:base,file:e.name,description:'',author:'',version:'1.0.0',size:e.size,uploaded_at:'',url:`https://eli.extremeteam.online/libs/${e.name}`,download_url:e.download_url});
   }
   out.sort((a,b)=>String(b.uploaded_at||'').localeCompare(String(a.uploaded_at||'')));
@@ -68,7 +68,7 @@ async function uploadLib(env, request){
     const check=await fetch(`https://api.github.com/repos/${owner}/${repo}/contents/${path}?ref=${branch}`,{headers:gh});
     if(check.status===200) return json({ok:false,error:`"${name}" already exists. Choose a different name.`},409);
     const put=await fetch(`https://api.github.com/repos/${owner}/${repo}/contents/${path}`,{method:'PUT',headers:gh,body:JSON.stringify({message:`ELI: upload ${name}.el`,content:b64(content),branch})});
-    if(!put.ok){ const err=await put.json().catch(()=>({})); return json({ok:false,error:'GitHub upload failed: '+(err.message||put.status)},500); }
+    if(!put.ok){ let err={}; const et=await put.text(); if(et) try{err=JSON.parse(et);}catch{} return json({ok:false,error:'GitHub upload failed: '+(err.message||put.status)},500); }
     const meta={name,file:`${name}.el`,description,author,version:version||'1.0.0',size:file.size,uploaded_at:new Date().toISOString(),url:`https://eli.extremeteam.online/libs/${name}.el`};
     await fetch(`https://api.github.com/repos/${owner}/${repo}/contents/libs/${name}.json`,{method:'PUT',headers:gh,body:JSON.stringify({message:`ELI: metadata for ${name}`,content:b64(JSON.stringify(meta,null,2)),branch})});
     return json({ok:true,name,url:meta.url,library:meta,note:'Saved to /libs/. Live after deploy (~30s).'});
@@ -78,11 +78,18 @@ async function uploadLib(env, request){
 export default {
   async fetch(request, env, ctx){
     const url=new URL(request.url);
-    if(request.method==='OPTIONS') return new Response(null,{headers:cors()});
-    if(url.pathname==='/api/upload'&&request.method==='POST') return uploadLib(env, request);
-    if(url.pathname==='/api/list'&&request.method==='GET') return listLibs(env, request);
-    // Everything else: serve static like your other sites
-    if(env.ASSETS) return env.ASSETS.fetch(request);
-    return new Response('Not found',{status:404});
+    try{
+      if(request.method==='OPTIONS') return new Response(null,{headers:cors()});
+      if(url.pathname==='/api/upload'&&request.method==='POST') return await uploadLib(env, request);
+      if(url.pathname==='/api/list'&&request.method==='GET') return await listLibs(env, request);
+      if(url.pathname.startsWith('/api/')) return json({ok:false,error:'Unknown API: '+url.pathname},404);
+      // Everything else: serve static like your other sites
+      if(env.ASSETS) return env.ASSETS.fetch(request);
+      return new Response('Not found',{status:404});
+    }catch(e){
+      // NEVER return empty body for /api/* — frontend does res.json() and crashes on empty
+      if(url.pathname.startsWith('/api/')) return json({ok:false,error:'Worker crashed: '+e.message},500);
+      return new Response('Server error: '+e.message,{status:500});
+    }
   }
 };
