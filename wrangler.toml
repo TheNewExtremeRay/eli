@@ -6,6 +6,7 @@ workers_dev = true
 [assets]
 directory = "./public"
 
-[[r2_buckets]]
-binding = "ELI_LIBS"
-bucket_name = "eli-libs"
+[[kv_namespaces]]
+binding = "ELI_KV"
+id = "788d8bbd53a449e58eeb30537587f95e"
+preview_id = "788d8bbd53a449e58eeb30537587f95e"
