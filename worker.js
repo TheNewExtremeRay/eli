@@ -1,6 +1,5 @@
-// worker.js — ELI with R2, no GitHub API. This is why the old file was flagged:
-// Old file did fetch(api.github.com + Authorization Bearer GITHUB_TOKEN) — Cloudflare flags that.
-// This file does only R2 put/get/list + static. No external fetch, no token.
+// worker.js — ELI with KV (FREE, no card). No R2, no GitHub API, no token.
+// KV: 1GB free, 100k reads/day, 1000 writes/day — enough for ELI.
 
 function cors() {
   return { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type' };
@@ -14,24 +13,21 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const path = url.pathname;
-
     if (request.method === 'OPTIONS') return new Response(null, { headers: cors() });
 
-    // GET /api/list — list libs from R2
+    // GET /api/list — list from KV
     if (path === '/api/list' && request.method === 'GET') {
       try {
         const q = (url.searchParams.get('q') || '').toLowerCase().trim();
-        const listed = await env.ELI_LIBS.list({ prefix: 'libs/' });
+        const listed = await env.ELI_KV.list({ prefix: 'lib:' });
         const out = [];
-        for (const obj of listed.objects) {
-          if (!obj.key.endsWith('.el')) continue;
-          const base = obj.key.replace('libs/', '').replace(/\.el$/, '');
-          // Try metadata file
+        for (const k of listed.keys) {
+          const name = k.name.replace('lib:', '');
+          const metaRaw = await env.ELI_KV.get(`meta:${name}`);
           let meta = null;
-          const mj = await env.ELI_LIBS.get(`libs/${base}.json`);
-          if (mj) { try { meta = await mj.json(); } catch {} }
-          if (meta) out.push({ ...meta, file: `${base}.el`, size: meta.size ?? obj.size });
-          else out.push({ name: base, file: `${base}.el`, description: '', author: '', version: '1.0.0', size: obj.size, uploaded_at: obj.uploaded ? obj.uploaded.toISOString() : '', url: `https://eli.extremeteam.online/libs/${base}.el` });
+          if (metaRaw) try { meta = JSON.parse(metaRaw); } catch {}
+          if (meta) out.push(meta);
+          else out.push({ name, file: `${name}.el`, description: '', author: '', version: '1.0.0', size: 0, uploaded_at: '', url: `https://eli.extremeteam.online/libs/${name}.el` });
         }
         out.sort((a, b) => String(b.uploaded_at || '').localeCompare(String(a.uploaded_at || '')));
         const filtered = q ? out.filter(l => (l.name + ' ' + (l.description || '') + ' ' + (l.author || '')).toLowerCase().includes(q)) : out;
@@ -39,7 +35,7 @@ export default {
       } catch (e) { return json({ ok: false, error: 'List failed: ' + e.message, libraries: [] }, 500); }
     }
 
-    // POST /api/upload — community upload, no GitHub account, no sign-in
+    // POST /api/upload — community, no GitHub, no sign-in
     if (path === '/api/upload' && request.method === 'POST') {
       try {
         const form = await request.formData();
@@ -58,23 +54,22 @@ export default {
         if (['index', 'upload', 'list', 'eli', 'admin'].includes(name)) return json({ ok: false, error: 'That name is reserved.' }, 400);
         const content = await file.text();
         if (!/\b(Def|Cmd|Library)\b/.test(content)) return json({ ok: false, error: 'Does not look like a .el library. Needs Def { / Cmd { / Library blocks.' }, 400);
-        const exists = await env.ELI_LIBS.head(`libs/${name}.el`);
+        const exists = await env.ELI_KV.get(`lib:${name}`);
         if (exists) return json({ ok: false, error: `"${name}" already exists. Choose a different name.` }, 409);
-        await env.ELI_LIBS.put(`libs/${name}.el`, content, { httpMetadata: { contentType: 'text/plain; charset=utf-8' } });
+        await env.ELI_KV.put(`lib:${name}`, content);
         const meta = { name, file: `${name}.el`, description, author, version: version || '1.0.0', size: file.size, uploaded_at: new Date().toISOString(), url: `https://eli.extremeteam.online/libs/${name}.el` };
-        await env.ELI_LIBS.put(`libs/${name}.json`, JSON.stringify(meta, null, 2), { httpMetadata: { contentType: 'application/json' } });
+        await env.ELI_KV.put(`meta:${name}`, JSON.stringify(meta));
         return json({ ok: true, name, url: meta.url, library: meta });
       } catch (e) { return json({ ok: false, error: 'Upload failed: ' + e.message }, 500); }
     }
 
-    // GET /libs/<name>.el — serve from R2 first, fallback to static public/libs/
+    // GET /libs/<name>.el — from KV first, fallback to public/libs/
     if (path.startsWith('/libs/') && path.endsWith('.el')) {
-      const key = path.slice(1); // libs/<name>.el
-      const obj = await env.ELI_LIBS.get(key);
-      if (obj) {
-        return new Response(obj.body, { headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Content-Disposition': `attachment; filename="${key.split('/').pop()}"`, 'Access-Control-Allow-Origin': '*' } });
+      const name = path.replace('/libs/', '').replace(/\.el$/, '');
+      const content = await env.ELI_KV.get(`lib:${name}`);
+      if (content) {
+        return new Response(content, { headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Content-Disposition': `attachment; filename="${name}.el"`, 'Access-Control-Allow-Origin': '*' } });
       }
-      // Fallback to static
       if (env.ASSETS) {
         const a = await env.ASSETS.fetch(request);
         if (a.status !== 404) return a;
@@ -82,7 +77,6 @@ export default {
       return new Response('Not found', { status: 404 });
     }
 
-    // Everything else: static
     if (env.ASSETS) return env.ASSETS.fetch(request);
     return new Response('Not found', { status: 404 });
   }
